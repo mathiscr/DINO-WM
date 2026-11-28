@@ -3,10 +3,17 @@ name = "mon-projet"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
-    "numpy",
+    "numpy<2",
     "einops",
     "decord>=0.6.0",
     "tqdm>=4.70.1",
+    "gym==0.23.1",
+    "pymunk==6.8.0",
+    "pygame==2.5.2",
+    "shapely==2.0.3",
+    "opencv-python-headless>=4.11.0.86",
+    "scikit-image>=0.26.0",
+    "matplotlib>=3.11.2",
 ]
 
 [project.optional-dependencies]

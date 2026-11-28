@@ -57,7 +57,10 @@ def main(args):
     for epoch in range(args.num_epochs):
         train_one_epoch(args, train_loader, visual_encoder, action_encoder, predictor, optimizer)
 
-
+    torch.save({
+        "action_encoder": action_encoder.state_dict(),
+        "predictor": predictor.state_dict(),
+    }, "model.pth")
         
 
 

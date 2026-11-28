@@ -46,3 +46,5 @@ def train_one_epoch(args, train_loader, visual_encoder, action_encoder, predicto
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
         optimizer.step()
+        if i % 2:
+            break
