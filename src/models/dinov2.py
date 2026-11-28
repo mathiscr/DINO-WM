@@ -3,8 +3,6 @@ import torch.nn as nn
 
 torch.hub._validate_not_a_forked_repo = lambda a, b, c: True
 
-# this code came in majority from the official dino_wm repo
-
 
 class DinoV2Encoder(nn.Module):
     def __init__(self, name, feature_key):
