@@ -12,10 +12,10 @@ def get_args_parser():
 
     parser.add_argument("--num_epochs", type=int, default=100)
     parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument("--lr", type=float, default=3e-4)
 
-    parser.add_argument("--frameskip", type=int, default=1)
-    parser.add_argument("--H", type=int, default=4)
+    parser.add_argument("--lr_proprio", type=float, default=5e-4)
+    parser.add_argument("--lr_action", type=float, default=5e-4)
+    parser.add_argument("--lr_predictor", type=float, default=5e-5)
 
     return parser
 
@@ -39,29 +39,31 @@ def main(args):
     for p in visual_encoder.parameters():
         p.requires_grad = False
 
-    action_encoder = ActionFF(2*5, 16).to(args.device)
-
+    proprio_encoder = ActionFF(4, 10).to(args.device)
+    action_encoder = ActionFF(10, 10).to(args.device)
     predictor = predictor_vit().to(args.device)
 
     print(f"Parameter count of visual_encoder : {sum(p.numel() for p in visual_encoder.parameters()) / 1e6:.4f}M")
+    print(f"Parameter count of proprio_encoder : {sum(p.numel() for p in proprio_encoder.parameters()) / 1e6:.4f}M")
     print(f"Parameter count of action_encoder : {sum(p.numel() for p in action_encoder.parameters()) / 1e6:.4f}M")
     print(f"Parameter count of predictor : {sum(p.numel() for p in predictor.parameters()) / 1e6:.4f}M")
 
     # ---- optimizer ---
-    optimizer = torch.optim.AdamW(
-        list(action_encoder.parameters()) + list(predictor.parameters()),
-        lr=args.lr 
-    )
+    optimizer = torch.optim.AdamW([
+        {'params': proprio_encoder.parameters(), 'lr': args.lr_proprio},
+        {'params': action_encoder.parameters(), 'lr': args.lr_action},
+        {'params': predictor.parameters(), 'lr': args.lr_predictor},
+    ])
 
     # --- training loop ---
     for epoch in range(args.num_epochs):
-        train_one_epoch(args, train_loader, visual_encoder, action_encoder, predictor, optimizer)
+        train_one_epoch(args, train_loader, visual_encoder, proprio_encoder, action_encoder, predictor, optimizer, epoch)
 
     torch.save({
+        "proprio_encoder": proprio_encoder.state_dict(),
         "action_encoder": action_encoder.state_dict(),
         "predictor": predictor.state_dict(),
-    }, "model.pth")
-        
+    }, "checkpoint.pth")
 
 
 if __name__ == "__main__":

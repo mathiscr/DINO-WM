@@ -5,40 +5,36 @@ from dataclasses import dataclass
 
 @dataclass
 class VITConfig:
-    window_size: int = 3
-    image_size: int = 224
-    patch_size: int = 14  # from the repo of dinov2: github.com/facebookresearch/dinov2
+    num_frames: int = 3
     num_patches: int = (224 // 14) ** 2
+    block_size: int = num_frames * num_patches
+
+    dino_dim: int = 384  # from the repo of dinov2
+    action_dim: int = 10
+    proprio_dim: int = 10
+    embd_dim: int = dino_dim + action_dim + proprio_dim
+
     n_layer: int = 6
     n_head: int = 16
-    dino_dim: int = 384  # from the repo of dinov2
-    action_dim: int = 16
-    proprio_dim: int = 0
-    embd_dim: int = dino_dim + action_dim + proprio_dim
-    block_size: int = 3 * (224 // 14) ** 2
+    head_dim: int = 64
+    mlp_dim: int = 2048
+    attn_dropout: float = 0.1
 
 
 class Attention(nn.Module):
     def __init__(self, config):
         super().__init__()
-        self.attn = nn.Linear(config.embd_dim, 3 * config.embd_dim, bias=False)
-        self.proj = nn.Linear(config.embd_dim, config.embd_dim)
-        self.n_head = config.n_head
-        self.embd_dim = config.embd_dim
-        assert self.embd_dim % self.n_head == 0
-        self.head_dim = self.embd_dim // self.n_head
+        inner_dim = config.n_head * config.head_dim
+        self.qkv = nn.Linear(config.embd_dim, 3 * inner_dim, bias=False)
+        self.proj = nn.Linear(inner_dim, config.embd_dim)
+        self.n_head, self.head_dim, self.attn_dropout = config.n_head, config.head_dim, config.attn_dropout
 
     def forward(self, x, mask):
         B, T, C = x.size()
-        qkv = self.attn(x)
-        q, k, v = qkv.split(C, dim=2)
-        q = q.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
-        # q (B, nh, T, hd)
-        k = k.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
-        v = v.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
-        y = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
-        # y (B, nh, T, hd)
-        y = y.transpose(1, 2).contiguous().view(B, T, C)
+        q, k, v = self.qkv(x).chunk(3, dim=-1)
+        q, k, v = (t.view(B, T, self.n_head, self.head_dim).transpose(1, 2) for t in (q, k, v))
+        y = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=self.attn_dropout)
+        y = y.transpose(1, 2).reshape(B, T, -1)
         y = self.proj(y)
         return y
 
@@ -46,8 +42,8 @@ class Attention(nn.Module):
 class MLP(nn.Module):
     def __init__(self, config):
         super().__init__()
-        self.fc = nn.Linear(config.embd_dim, 4 * config.embd_dim)
-        self.proj = nn.Linear(4 * config.embd_dim, config.embd_dim)
+        self.fc = nn.Linear(config.embd_dim, config.mlp_dim)
+        self.proj = nn.Linear(config.mlp_dim, config.embd_dim)
 
     def forward(self, x):
         x = self.fc(x)
@@ -74,24 +70,20 @@ class VIT(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.wpe = nn.Embedding(config.block_size, config.embd_dim)
-        self.h = nn.ModuleList([Block(config) for _ in range(config.n_layer)])
+        self.blocks = nn.ModuleList([Block(config) for _ in range(config.n_layer)])
         self.ln_f = nn.LayerNorm(config.embd_dim)
 
-        num_frames = config.block_size // config.num_patches
-        causal_mask = torch.tril(torch.ones(num_frames, num_frames, dtype=torch.bool))
-        patch_mask = torch.ones(
-            config.num_patches, config.num_patches, dtype=torch.bool
-        )
+        causal_mask = torch.tril(torch.ones(config.num_frames, config.num_frames, dtype=torch.bool))
+        patch_mask = torch.ones(config.num_patches, config.num_patches, dtype=torch.bool)
         mask = torch.kron(causal_mask, patch_mask)[None, None, :, :]
         self.register_buffer("mask", mask, persistent=False)
 
     def forward(self, x):
-        # x (B, T=window_size * num_patches, embd_dim)
-        B, T, C = x.size()
-        pos = torch.arange(0, T, device=x.device)
-        pos_embd = self.wpe(pos)  # (T, C)
+        B, T, C = x.size() # (B, T=window_size * num_patches, embd_dim)
+        pos_embd = self.wpe(torch.arange(0, T, device=x.device))  # (T, C)
         x = x + pos_embd
-        for block in self.h:
+
+        for block in self.blocks:
             x = block(x, mask=self.mask[:, :, :T, :T])
 
         x = self.ln_f(x)
